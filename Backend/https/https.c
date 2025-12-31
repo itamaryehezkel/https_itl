@@ -16,13 +16,14 @@
 
 #define PORT 443
 #define BIND_ADDR "0.0.0.0"
+#define DOMAIN "localhost"
 
 #define CERT_FILE "/home/itamar/Documents/Workspace/Backend/certs/cert.pem"
 #define KEY_FILE  "/home/itamar/Documents/Workspace/Backend/certs/key.pem"
 //#define CERT_FILE "/etc/letsencrypt/live/opaq.co.il/fullchain.pem"
 //#define  KEY_FILE "/etc/letsencrypt/live/opaq.co.il/privkey.pem"
 #define HOME      "/home/itamar/Documents/Workspace/www"
-#define ITL_C     "/home/itamar/Documents/Workspace/itl/code.itl"
+//#define ITL_C     "/home/itamar/Documents/Workspace/itl/code.itl"
 #define BACKLOG 10
 
 
@@ -32,8 +33,58 @@
 #include "io.h"  // depends -> helpers, file
 
 
-// 
+void* handle_http(void *arg) {
 
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) {
+        perror("Socket creation failed");
+        exit(EXIT_FAILURE);
+    }
+
+
+    struct sockaddr_in https;
+    https.sin_family = AF_INET;
+    https.sin_port = htons(PORT);
+    https.sin_addr.s_addr = inet_addr(BIND_ADDR); //INADDR_ANY;
+
+    int reuse = 1;
+    if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+        perror("setsockopt failed");
+        close(s);
+        exit(EXIT_FAILURE);
+    }
+
+    if (listen(s, BACKLOG) < 0) {
+        perror("Listen failed");
+        close(s);
+        exit(EXIT_FAILURE);
+    }
+
+
+  while (1) {
+        struct sockaddr_storage addr;
+
+        socklen_t addr_len = sizeof(addr);
+
+        int client_fd = accept(s, (struct sockaddr*)&addr, &addr_len);
+        if (client_fd < 0) {
+            perror("accept failed");
+            continue;
+        }
+
+        // Always redirect HTTP → HTTPS
+        char *redirect = malloc(1024*(sizeof(char)));
+        sprintf(redirect,"HTTP/1.1 301 Moved Permanently\r\nLocation: https://%s/\r\nConnection: close\r\n\r\n", DOMAIN);
+         //sprintf(redirect, DOMAIN);
+        send(client_fd, redirect, strlen(redirect), 0);
+        close(client_fd);
+    }
+
+    return NULL;
+}
+
+    
+    
     
 
 void https_start(){
@@ -85,6 +136,13 @@ void https_start(){
     }
 
     fprintf(stdout,"\e[0;93mHTTPS Server is listening on \e[96m%s\e[97m:\e[92m%d\e[0m\n", BIND_ADDR, PORT);
+    
+       pthread_t thread;
+    if (pthread_create(&thread, NULL, handle_http, NULL) != 0) {
+      perror("Thread creation failed");
+    } else {
+      pthread_detach(thread);
+    }
 
     while (1) {
         connection_t *connection = malloc(sizeof(connection_t));
